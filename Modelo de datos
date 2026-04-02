@@ -1,11 +1,9 @@
-Tabla de Servicios (Catálogo)
 CREATE TABLE servicios (
     id SERIAL PRIMARY KEY,
     nombre VARCHAR(100),
     descripcion TEXT
 );
 
--- Tabla de Ordenes (Estado Actual)
 CREATE TABLE ordenes_servicio (
     id SERIAL PRIMARY KEY,
     cliente_nombre VARCHAR(100),
@@ -14,7 +12,6 @@ CREATE TABLE ordenes_servicio (
     fecha_actualizacion TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-Tabla de Trazabilidad (Histórico inmutable)
 CREATE TABLE trazabilidad_logs (
     id SERIAL PRIMARY KEY,
     orden_id INT REFERENCES ordenes_servicio(id),
@@ -24,3 +21,44 @@ CREATE TABLE trazabilidad_logs (
     comentario TEXT,
     creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+const express = require('express');
+const router = express.Router();
+const { Pool } = require('pg'); // Cliente de PostgreSQL
+const pool = new Pool();
+
+router.put('/ordenes/:id/estado', async (req, res) => {
+    const { id } = req.params;
+    const { nuevo_estado, usuario, comentario } = req.body;
+
+    const client = await pool.connect();
+
+    try {
+        await client.query('BEGIN'); // Iniciamos transacción
+
+           const resOrden = await client.query('SELECT estado FROM ordenes_servicio WHERE id = $1', [id]);
+        const estadoAnterior = resOrden.rows[0].estado;
+
+        await client.query(
+            'UPDATE ordenes_servicio SET estado = $1, fecha_actualizacion = NOW() WHERE id = $2',
+            [nuevo_estado, id]
+        );
+
+        await client.query(
+            'INSERT INTO trazabilidad_logs (orden_id, estado_anterior, estado_nuevo, usuario_accion, comentario) VALUES ($1, $2, $3, $4, $5)',
+            [id, estadoAnterior, nuevo_estado, usuario, comentario]
+        );
+
+        await client.query('COMMIT'); // Guardamos todo
+        res.status(200).json({ message: "Estado actualizado y trazado correctamente" });
+
+    } catch (e) {
+        await client.query('ROLLBACK'); // Si algo falla, deshacemos los cambios
+        res.status(500).json({ error: e.message });
+    } finally {
+        client.release();
+    }
+});
+SELECT estado_nuevo, usuario_accion, comentario, creado_en 
+FROM trazabilidad_logs 
+WHERE orden_id = 123 
+ORDER BY creado_en DESC;
